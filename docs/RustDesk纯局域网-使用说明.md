@@ -1,0 +1,69 @@
+# RustDesk 纯局域网 使用说明（iPhone 看/控电脑）
+
+创建：2026-12-29 · 更新：2026-12-30 01:55（新增 Windows 快捷设置面板里的「手机看电脑」按钮，WinControlBar）· 本文件含连接密码，请勿外传
+
+## 连接信息
+
+| 项目 | 值 |
+|---|---|
+| 连接地址 | **`192.168.137.1`**（电脑开移动热点后的热点网卡地址；手机连上电脑热点后用这个） |
+| 端口 | 21118（IP 直连，App 会自动带上） |
+| 密码 | `<YOUR_RUSTDESK_PASSWORD>`（固定强密码） |
+| 备用地址 | `<LAN_IP>`（校园网 WLAN 地址，因校园网客户端隔离，手机连不上，仅记录） |
+
+## iPhone 怎么连
+
+1. App Store 安装 **RustDesk**（官方，开发者 Purslane Limited，免费，iOS 端只能当控制端，不会被别人远控）
+2. **手机先连电脑的移动热点**（电脑：设置 → 网络和 Internet → 移动热点 → 开；名称/密码在热点页里看）
+3. 打开 RustDesk，顶部输入框直接填 **`192.168.137.1`**，点连接
+4. 输入密码 `<YOUR_RUSTDESK_PASSWORD>`
+5. 连上后可触控操作；建议**不要勾选记住密码**
+
+前提：电脑开着并已登录桌面；手机与电脑在同一热点网络内。
+
+## 这台电脑做了什么设置
+
+- 程序位置：`D:\Tools\RustDesk\rustdesk-1.5.4-x86_64.exe`（便携版，未装进 C 盘；1.5.5 的连接管理器在本机有兼容问题，已降到 1.5.4）
+- 纯局域网模式：`%APPDATA%\RustDesk\config\RustDesk2.toml` 的 `[options]`
+  - `direct-server = 'Y'`、`direct-access-port = '21118'`（开启 IP 直连）
+  - `custom-rendezvous-server = '10.255.255.1'`（ID 服务器指向不可达私网地址 → 不连 RustDesk 官方服务器）
+  - `whitelist = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.1'`（只允许私有网段 IP 连入）
+  - `approve-mode = 'password'`（凭密码接受，无需在电脑上点同意）
+- 固定密码：`%APPDATA%\RustDesk\config\RustDesk.toml`（加密存储，非明文）
+- 防火墙：Windows 防火墙入站放行已改为**全部网络类型（域/专用/公用）**：`rustdesk.exe` 程序规则（TCP/UDP）+ 显式端口规则 `RustDesk-LAN-21118-TCP` / `-UDP`（TCP/UDP 21118）。⚠ 2026-12-30 凌晨的坑：原来只对“公用”放行，手机热点网卡被系统当成未识别/非公用网络时包全被丢，手机与电脑在同一热点下也连不上（电脑 ping 手机通、Safari 打不开、服务端日志连 SYN 都看不到）。修复脚本：`D:\Tools\RustDesk\fix-firewall-run-as-admin.cmd`（双击→UAC 点是，记录写 `firewall-fix-cmd.log`）
+- **进程模型（关键）**：
+  - 常驻进程只有 `rustdesk-1.5.4-x86_64.exe --server`（监听 21118 的被控端），由计划任务看门狗保证它在跑
+  - `rustdesk-1.5.4-x86_64.exe --cm`（连接管理器）**不需要常驻**：手机每次发起连接时，server 会自动拉起它；无会话时它十几秒就自己退出（正常）
+  - 之前的坑：在沙箱环境里手动启动的 server，其 IPC 管道被多写了一条权限，导致连接管理器校验“不可信”而退出 → 连上 7 秒必被断。现已让 server 由计划任务（不受沙箱影响）启动，管道权限正常
+- 登录自启：**计划任务** `RustDesk-LAN-Watchdog`（登录触发，运行 `powershell -File D:\Tools\RustDesk\watchdog.ps1`，循环检查 21118 监听，掉线就重拉 server；并顺带保活 Windows 移动热点：热点被关会重新打开，热点在但 192.168.137.1 丢失会重启热点）
+- 原来的 Run 键自启（RustDeskLANSrv / RustDeskLANCm）已删除，避免和看门狗抢启动
+- 电源：接通电源时从不睡眠（原本已是此设置）
+
+## 一键按钮（推荐日常用法）
+
+- 桌面 → **「手机看电脑」**（`D:\Desktop\手机看电脑.lnk`），双击即可。它调用 `D:\Tools\RustDesk\start-phone-view.cmd` → `start-phone-view.ps1`
+- 每次运行只补齐缺失项（**不会打断正在进行的连接**，可反复按）：① 移动热点没开就打开、等 192.168.137.1 出现 ② RustDesk 服务端没监听 21118 就拉起 ③ 后台守护（watchdog.ps1）没跑就拉起 ④ 防火墙规则不全就弹 UAC 自动修复 ⑤ 打印检查结果（热点名/SSID、在线设备数、服务端 PID、守护状态、防火墙）+ iPhone 操作步骤与密码
+- 窗口里的检查结果六项全「正常」= 手机连热点 Wi-Fi（名称 `<你的热点名称>`）后，App 里填 `192.168.137.1` + 密码即可连接；按回车关闭窗口不影响后台
+- 依赖已存在：热点配置、`RustDesk.*.toml` 配置、计划任务 `RustDesk-LAN-Watchdog`、防火墙规则（前两者在 2026-12-29/30 已配好）
+
+## 快捷设置里的按钮（2026-12-30 新增）
+- Win11 快捷设置面板（任务栏右下角 Wi-Fi/音量处点开，或按 Win+A）第一格是 **「手机看电脑」**，点它同样调用 `D:\Tools\RustDesk\start-phone-view.cmd`（即上面的一键按钮）
+- 实现：WinControlBar（`C:\Program Files\WinControlBar`，开源，XAML Diagnostics 接管 ShellHost 快捷设置，不篡改系统文件）+ 配置 `%LOCALAPPDATA%\WinControlBar\config.json`（customActions 里 `id=phone_view`，`tileOrder=["custom:phone_view"]` 置顶；改配置脚本 `D:\Tools\WinControlBar\apply-phone-tile.ps1`）
+- 已写入 HKCU Run `WinControlBar` → `"...\WinControlBar.exe" --background`，登录自启
+- 关闭/卸载：托盘退出；彻底卸载用 `C:\Program Files\WinControlBar\unins000.exe`（退出后快捷设置恢复原样）
+
+## 开关 / 维护
+
+- 临时关闭：任务管理器结束所有 `rustdesk.exe` 进程即可（看门狗会在 ~20 秒内自动重新拉起 server；要彻底停用先禁用计划任务）
+- 永久关闭：管理员 PowerShell 执行 `Disable-ScheduledTask -TaskName 'RustDesk-LAN-Watchdog'`，再结束全部 `rustdesk.exe` 进程
+- 手动启动（模拟登录自启）：`Start-ScheduledTask -TaskName 'RustDesk-LAN-Watchdog'`
+- 日志：`%APPDATA%\RustDesk\log\server\` 与 `...\log\cm\`（已用 RUST_LOG=error 压低）
+- 连接期间桌面上会出现一个标题为 `<数字ID> - RustDesk` 的窗口（本次会话的连接管理器）；不用管它，关掉也只是断当前会话——下次手机重连时 server 会自动再拉起一个新的，不会像以前那样“一直转圈”
+
+## 常见问题
+
+- **连不上 / 一直转圈**：先双击桌面「手机看电脑」看六项检查哪里不对。另注意 iPhone 端老三样：① 手机连的必须是电脑热点 Wi-Fi（断过就重连）② RustDesk App 从后台**彻底划掉重开** ③ iOS「设置 → 隐私与安全性 → 本地网络」里 RustDesk 开关必须是开的（Safari 不需要该权限，App 需要；权限被关时点连接会秒报错、服务端日志毫无记录）
+- **手机点连接秒报错「请稍后再试」**：看服务端日志 `%APPDATA%\RustDesk\log\server\rustdesk_rCURRENT.log` 有没有 `direct access from [::ffff:192.168.137.x]`；没有 = 包没到电脑（先按按钮查防火墙/热点），有 = 到了之后握手失败（重启 App 再试）
+- **仍不行**：管理员 PowerShell 里 `Start-ScheduledTask -TaskName 'RustDesk-LAN-Watchdog'`，等 15 秒再连
+- **校园网 CAU 2 下直连不通**：校园网启用了客户端隔离，同 WiFi 设备互访被拦，不是 RustDesk 问题 → 用电脑移动热点方案
+- 电脑睡眠/合盖/重启未登录 → 都连不上；重新登录桌面即恢复

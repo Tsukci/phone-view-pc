@@ -1,0 +1,67 @@
+# phone-view-pc
+
+在 iPhone 上用 RustDesk **纯局域网** 查看 / 控制这台 Windows 电脑的一整套配置与脚本（私有仓库，仅作本机备份与复用）。
+
+> ⚠️ 本仓库 **Private**。脚本与文档里含局域网连接密码，请勿公开或改为 Public。
+
+## 为什么不是直接连 Wi-Fi
+
+- 校园网有 **客户端隔离**，同一 WiFi 下手机连不到电脑；
+- 所以改为：电脑开 **Windows 移动热点**（网关固定 `192.168.137.1`），iPhone 连这个热点，再用 RustDesk 的 **IP 直连**（端口 `21118`）连接，完全不经过 RustDesk 官方服务器。
+
+## 整体方案
+
+| 组件 | 作用 |
+|---|---|
+| `rustdesk/start-phone-view.ps1` + `.cmd` | 一键自检/拉起：移动热点 → RustDesk 服务端（`--server`）→ 看门狗 → 防火墙规则（缺则弹 UAC 修复）→ 打印结果与连接信息 |
+| `rustdesk/watchdog.ps1` | 计划任务 `RustDesk-LAN-Watchdog`（登录触发）循环守护：21118 未监听就重启服务端；热点被关就打开、`192.168.137.1` 丢失就重启热点 |
+| `rustdesk/fix-firewall.ps1` + `fix-firewall-run-as-admin.cmd` | 自提权修复防火墙：`rustdesk.exe` 入站规则覆盖全部配置文件 + 显式放行 TCP/UDP 21118 |
+| `wincontrolbar/apply-phone-tile.ps1` | 在 `%LOCALAPPDATA%\WinControlBar\config.json` 里写入自定义磁贴「手机看电脑」（id=`phone_view`，`tileOrder` 置顶），并设置 HKCU Run 自启 |
+| `docs/RustDesk纯局域网-使用说明.md` | 完整使用说明 + 排错记录（含踩过的坑） |
+
+## 部署步骤（新机器 / 重装）
+
+1. 下载 RustDesk 便携版 `1.5.4`（1.5.5 的 CM 有兼容问题）放到 `D:\Tools\RustDesk\rustdesk-1.5.4-x86_64.exe`
+2. 配置 `%APPDATA%\RustDesk\config\RustDesk2.toml` 的 `[options]`：
+   ```toml
+   direct-server = 'Y'
+   direct-access-port = '21118'
+   custom-rendezvous-server = '10.255.255.1'   # 不可达私网地址，防止连官方服务器
+   whitelist = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.1'
+   approve-mode = 'password'
+   ```
+   并在电脑上设置固定密码（写入 `RustDesk.toml` 的加密 `password` 字段），密码见 `docs/` 内文档。
+3. 把 `rustdesk/*` 放到 `D:\Tools\RustDesk\`
+4. 管理员 PowerShell 注册登录计划任务（登录触发）：
+   ```powershell
+   schtasks /Create /TN "RustDesk-LAN-Watchdog" /SC ONLOGON /RL HIGHEST /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File D:\Tools\RustDesk\watchdog.ps1"
+   ```
+5. 双击 `rustdesk/fix-firewall-run-as-admin.cmd` → UAC 点是（修复防火墙规则）
+6. 双击 `rustdesk/start-phone-view.cmd`（或运行 `make-shortcut.ps1` 在桌面建「手机看电脑」快捷方式）
+7. （可选，Win11 快捷设置面板按钮）：
+   - 运行 `wincontrolbar/安装-WinControlBar.cmd` 安装 [WinControlBar](https://github.com/frostpeak-studio/WinControlBar)（开源，XAML Diagnostics 接管快捷设置）
+   - 管理员运行一次 `WinControlBar.exe --background`，让它生成 `%LOCALAPPDATA%\WinControlBar\config.json`
+   - 运行 `wincontrolbar/apply-phone-tile.ps1`（需给脚本加 UTF-8 BOM），重启 WinControlBar
+   - 按 `Win+A` 打开快捷设置，第一格即「手机看电脑」（参考 `config.example.json`）
+
+## iPhone 端连接步骤
+
+1. App Store 装 RustDesk（iOS 端只能当控制端）
+2. 手机连电脑的移动热点（名称见一键脚本输出）
+3. 地址填 `192.168.137.1` → 密码见文档 → 连接
+4. 连不上时老三样：① 手机重连热点 ② App 从后台彻底划掉重开 ③ iOS「设置 → 隐私与安全性 → 本地网络」里 RustDesk 开关打开
+
+## 踩过的坑（详见 docs）
+
+- **防火墙只对「公用网络」放行**，热点网卡被识别成非公用网络 → 包被静默丢弃；手机 ping 通、Safari 打不开、服务端日志看不到 SYN。修复：规则改成对「域/专用/公用」全部生效（`fix-firewall.ps1`）。
+- **连接管理器（`--cm`）被沙箱 ACL 污染** → 连上几秒必断；改为由计划任务（非沙箱环境）启动服务端，CM 由 server 按需异步拉起（无需常驻）。
+- **RustDesk 1.5.5 的 CM 问题** → 回退 1.5.4。
+- **iOS 本地网络权限被关** → App 点连接秒报错，服务端日志毫无记录；Safari 访问 `http://192.168.137.1:21118` 却被记录，可用于判断网络层是否通。
+- **热点半夜被系统关闭** → 看门狗里加 WinRT `NetworkOperatorTetheringManager` 保活 + 缺失 192.168.137.1 时重启热点。
+- **WinControlBar 自定义磁贴排序**：`tileOrder` 中 `custom:<id>` 前缀可把自定义磁贴插到原生磁贴之前。
+
+## 备注
+
+- 脚本路径默认 `D:\Tools\RustDesk`、`C:\Program Files\WinControlBar`；换路径需对应修改。
+- 安装包/大文件（RustDesk exe、WinControlBar Setup）未入库，按上面链接自行下载。
+- 仓库内 `wincontrolbar/config.example.json` 是本机实际配置快照，含密码以外的全部设置。
