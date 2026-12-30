@@ -26,7 +26,7 @@ $item = [ordered]@{
     webhookHeaders   = ''
     webhookBody      = ''
     monitorSpeed     = 'medium'
-    closeBeforeExecute = $true
+    closeBeforeExecute = $false
     runAsAdmin       = $false
     enabled          = $true
 }

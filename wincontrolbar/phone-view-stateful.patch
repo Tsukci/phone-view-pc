@@ -1,5 +1,4 @@
 diff --git a/24H2/src/WinControlBar.Hook/hook_tap.cpp b/24H2/src/WinControlBar.Hook/hook_tap.cpp
-index 051fce0..899220b 100644
 --- a/24H2/src/WinControlBar.Hook/hook_tap.cpp
 +++ b/24H2/src/WinControlBar.Hook/hook_tap.cpp
 @@ -1,4 +1,6 @@
@@ -25,7 +24,7 @@ index 051fce0..899220b 100644
  
  static const CLSID CLSID_WinControlBarHook = {
      0xc4b1a920, 0x6e54, 0x4b3d, { 0x9a, 0x1f, 0x80, 0x24, 0x11, 0x26, 0x00, 0x01 }
-@@ -85,6 +89,9 @@ namespace wfc  = winrt::Windows::Foundation::Collections;
+@@ -85,6 +89,9 @@
  
  static std::mutex g_logMutex;
  static std::wstring g_dataDir;
@@ -35,7 +34,7 @@ index 051fce0..899220b 100644
  static std::atomic<long> g_refCount{ 0 };
  static std::atomic<bool> g_clampEnabled{ true };
  static std::atomic<bool> g_rememberScrollPos{ false };
-@@ -625,13 +632,72 @@ static const wchar_t* GetHookOnOffText(HookLang lang, bool isOn) {
+@@ -625,13 +632,72 @@
  }
  
  static bool IsStatefulBuiltinKey(const std::wstring& key) {
@@ -109,15 +108,26 @@ index 051fce0..899220b 100644
      return false;
  }
  
-@@ -639,6 +705,23 @@ static bool ToggleStatefulBuiltin(const std::wstring& key) {
+@@ -639,6 +705,38 @@
      if (key == L"keep_awake") return ToggleKeepAwake();
      if (key == L"mute_mic") return !ToggleMicMute();
      if (key == L"system_proxy") return ToggleSystemProxy();
 +    if (key == L"phone_view") {
 +        LogLineW(L"phone_view toggle requested");
-+        bool cur = IsPhoneViewActive();
-+        LogLineW(std::wstring(L"phone_view current active=") + (cur ? L"1" : L"0"));
-+        bool want = !cur;
++        bool actual = IsPhoneViewActive();
++        int pend = g_phonePending.load();
++        if (pend != 0) {
++            bool wantP = pend > 0;
++            bool pendingValid = (GetTickCount64() - g_phonePendingTick.load() < 30000);
++            if (pendingValid && actual != wantP) {
++                // 上一次切换还在进行中（端口状态尚未变成预期值）：忽略这次点击，
++                // 保持画面上的预期状态，避免“关到一半再点一下”被按实际状态反着执行、或两个脚本互相打架。
++                LogLineW(std::wstring(L"phone_view toggle ignored (in flight), keep=") + (wantP ? L"1" : L"0"));
++                return wantP;
++            }
++        }
++        bool want = !actual;
++        LogLineW(std::wstring(L"phone_view current active=") + (actual ? L"1" : L"0") + (want ? L" -> on" : L" -> off"));
 +        g_phonePending.store(want ? 1 : -1);
 +        g_phonePendingTick.store(GetTickCount64());
 +        LaunchPhoneViewToggle(want);
@@ -126,6 +136,10 @@ index 051fce0..899220b 100644
 +                Sleep(500);
 +                if (IsPhoneViewActive() == want) break;
 +            }
++            if (IsPhoneViewActive() != want) {
++                // 超时仍未达到预期（脚本失败/热点异常等）：清掉 pending，回到真实状态，并允许马上重试
++                g_phonePending.store(0);
++            }
 +            if (g_refreshStatefulUi) g_refreshStatefulUi();
 +        }).detach();
 +        return want;
@@ -133,7 +147,7 @@ index 051fce0..899220b 100644
      return false;
  }
  
-@@ -646,10 +729,12 @@ static std::wstring GetStatefulBuiltinGlyph(const std::wstring& key, bool isOn)
+@@ -646,10 +744,12 @@
      if (key == L"mute_mic") return isOn ? L"\uE720" : L"\uEC54";
      if (key == L"keep_awake") return isOn ? L"\uEA80" : L"\uE708";
      if (key == L"system_proxy") return isOn ? L"\uE774" : L"\uF384";
@@ -146,7 +160,7 @@ index 051fce0..899220b 100644
      if (key == L"mute_mic") {
          switch (lang) {
              case HookLang::Es:   return isOn ? L"Micrófono permitido" : L"Micrófono bloqueado";
-@@ -1151,6 +1236,8 @@ static void ExecuteCustomAction(const CustomActionConfig& act) {
+@@ -1151,6 +1251,8 @@
                  ToggleMicMute();
              } else if (target == L"system_proxy") {
                  ToggleSystemProxy();
@@ -155,7 +169,7 @@ index 051fce0..899220b 100644
              } else if (target == L"sleep") {
                  Sleep(150);
                  SetSuspendState(FALSE, FALSE, FALSE);
-@@ -3406,6 +3493,11 @@ private:
+@@ -3406,6 +3508,11 @@
          m_overlayTileElements.clear();
          m_overlayTileFocusTargets.clear();
          m_l1StatefulRefreshers.clear();

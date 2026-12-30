@@ -1,6 +1,6 @@
 # RustDesk 纯局域网 使用说明（iPhone 看/控电脑）
 
-创建：2026-12-29 · 更新：2026-12-30 22:30（快捷设置「手机看电脑」改为真正的开关磁贴：开=蓝色/关=灰色，图标换成显示器简笔画）· 公开版：已移除个人连接密码、热点名与校园网 IP
+创建：2026-12-29 · 更新：2026-12-31 00:35（磁贴点击后不再收起快捷设置面板、颜色就地即时切换；进行中的重复点击会被忽略；开关脚本加互斥量防并发）· 公开版：已移除个人连接密码、热点名与校园网 IP
 
 ## 连接信息
 
@@ -51,13 +51,15 @@
 - **它是一个真正的开关**：
   - **蓝色** = 已开启：RustDesk 服务端正在监听 21118（手机上能连）
   - **深灰** = 已关闭：服务端与看门狗都已停止（手机连不上）
-  - **点一下**：开着→关（停看门狗 + 结束所有 rustdesk.exe，**保留移动热点**，手机上网不受影响）；关着→开（等效一键脚本：热点 + 服务端 + 看门狗 + 防火墙自检，静默执行，约 30 秒就绪；开关会立刻变蓝，实际就绪以脚本完成为准）
+  - **点一下**：开着→关（停看门狗 + 结束所有 rustdesk.exe，**保留移动热点**，手机上网不受影响，约 2~3 秒完成）；关着→开（等效一键脚本：热点 + 服务端 + 看门狗 + 防火墙自检，静默执行，约 15~25 秒就绪）
+  - **点击反馈**：点完快捷设置面板**保持打开**，磁贴颜色立刻切换（不用再点开面板看）；开=蓝是“预期状态”，后台脚本通常 5 秒左右把 21118 真正拉起来，之后蓝色保持；若脚本失败/超时（约 40 秒仍没到预期），会自动回到真实状态并允许重试
+  - **连续快速点击**：上一次切换还没落到端口状态上时（比如刚点“关”后 1~2 秒内又点一下），第二次点击会被**忽略**，磁贴保持当前切换方向，不会反着执行；等它稳定后再点即可。脚本侧另有命名互斥量串行化，避免 on/off 两个脚本互相打架
 - 实现方式（改了开源工具 WinControlBar 的 Hook，属于本地补丁）：
   - 官方版 WinControlBar 只给 `keep_awake / mute_mic / system_proxy` 三个内置动作做“开启变蓝”的状态，自定义磁贴只能是静态图标。这里基于官方 24H2 源码（v11.26300.2612.2809）给 Hook 加了第四个有状态动作 **`phone_view`**：状态 = 本机 TCP 21118 是否有监听；点击 → 调 `D:\Tools\RustDesk\phone-view-toggle.ps1 -Action on|off`
   - 补丁后的应用副本在 **`D:\Tools\WinControlBar\app\`**（原 `C:\Program Files\WinControlBar` 保持官方原样未动；钩子 DLL 从程序目录加载，所以副本里换成了自己编译的 `WinControlBar.Hook.dll`）；HKCU Run 已指向 `"D:\Tools\WinControlBar\app\WinControlBar.exe" --background`
   - 补丁源码与编译方法：`D:\Tools\WinControlBar\src\`（`hook_tap.cpp` 已改，`build_orig.bat` 直接调 cl 编译，不需要 VsDevCmd）；应用更新的官方版本时，只需把新版 `WinControlBar.exe` 等拷到 app 目录并保留自编译的 Hook DLL，或按补丁重新编译
   - 配置：`%LOCALAPPDATA%\WinControlBar\config.json` 里 `id=phone_view`：`actionType=builtin`、`target=phone_view`、`glyph=\uE7F4`，`tileOrder=["custom:phone_view"]` 置顶；改配置脚本 `D:\Tools\WinControlBar\apply-phone-tile.ps1`（备份在 `D:\Tools\WinControlBar\backup\`）
-  - 开关日志：`D:\Tools\RustDesk\phone-view-toggle.log`；Hook 日志：`%LOCALAPPDATA%\WinControlBar\hook.log`（含 `phone_view toggle requested/launched`）
+  - 开关日志：`D:\Tools\RustDesk\phone-view-toggle.log`；Hook 日志：`%LOCALAPPDATA%\WinControlBar\hook.log`（含 `phone_view toggle requested/launched`、`ignored (in flight)`）
 - 关闭/卸载：托盘退出 WinControlBar 即恢复系统原装快捷设置；不需要时用官方卸载 `C:\Program Files\WinControlBar\unins000.exe`（副本目录 `D:\Tools\WinControlBar\app` 可整体删除，并把 HKCU Run 的 WinControlBar 项删掉或改回）
 - 注意：桌面 `手机看电脑.lnk` 仍是“只补齐不打断”的一键脚本（开了再按也无害）；只有快捷设置里的磁贴是开关（点它就切换开/关）
 
