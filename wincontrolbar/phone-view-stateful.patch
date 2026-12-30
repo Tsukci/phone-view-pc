@@ -1,0 +1,169 @@
+diff --git a/24H2/src/WinControlBar.Hook/hook_tap.cpp b/24H2/src/WinControlBar.Hook/hook_tap.cpp
+index 051fce0..899220b 100644
+--- a/24H2/src/WinControlBar.Hook/hook_tap.cpp
++++ b/24H2/src/WinControlBar.Hook/hook_tap.cpp
+@@ -1,4 +1,6 @@
+ #define WIN32_LEAN_AND_MEAN
++#include <winsock2.h>
++#include <ws2tcpip.h>
+ #include <windows.h>
+ #include <commctrl.h>
+ #include <physicalmonitorenumerationapi.h>
+@@ -15,6 +17,7 @@
+ #include <endpointvolume.h>
+ #include <pdh.h>
+ #include <pdhmsg.h>
++#include <iphlpapi.h>
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -68,6 +71,7 @@
+ #pragma comment(lib, "powrprof.lib")
+ #pragma comment(lib, "advapi32.lib")
+ #pragma comment(lib, "pdh.lib")
++#pragma comment(lib, "iphlpapi.lib")
+ 
+ static const CLSID CLSID_WinControlBarHook = {
+     0xc4b1a920, 0x6e54, 0x4b3d, { 0x9a, 0x1f, 0x80, 0x24, 0x11, 0x26, 0x00, 0x01 }
+@@ -85,6 +89,9 @@ namespace wfc  = winrt::Windows::Foundation::Collections;
+ 
+ static std::mutex g_logMutex;
+ static std::wstring g_dataDir;
++static std::function<void()> g_refreshStatefulUi;
++static std::atomic<int> g_phonePending{ 0 };
++static std::atomic<ULONGLONG> g_phonePendingTick{ 0 };
+ static std::atomic<long> g_refCount{ 0 };
+ static std::atomic<bool> g_clampEnabled{ true };
+ static std::atomic<bool> g_rememberScrollPos{ false };
+@@ -625,13 +632,72 @@ static const wchar_t* GetHookOnOffText(HookLang lang, bool isOn) {
+ }
+ 
+ static bool IsStatefulBuiltinKey(const std::wstring& key) {
+-    return key == L"keep_awake" || key == L"mute_mic" || key == L"system_proxy";
++    return key == L"keep_awake" || key == L"mute_mic" || key == L"system_proxy" || key == L"phone_view";
++}
++
++// ---- phone_view (手机看电脑): 本地 RustDesk 服务端是否在监听 21118 ----
++static bool IsLocalTcpPortListening(unsigned short port) {
++    auto scan = [port](ULONG family) -> bool {
++        DWORD size = 0;
++        DWORD rc = GetExtendedTcpTable(nullptr, &size, FALSE, family, TCP_TABLE_BASIC_LISTENER, 0);
++        if (rc != ERROR_INSUFFICIENT_BUFFER || size == 0) return false;
++        std::vector<BYTE> buf(size);
++        rc = GetExtendedTcpTable(buf.data(), &size, FALSE, family, TCP_TABLE_BASIC_LISTENER, 0);
++        if (rc != NO_ERROR) return false;
++        if (family == AF_INET) {
++            auto* tbl = reinterpret_cast<const MIB_TCPTABLE*>(buf.data());
++            for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
++                if (ntohs((u_short)tbl->table[i].dwLocalPort) == port) return true;
++            }
++        } else {
++            auto* tbl = reinterpret_cast<const MIB_TCP6TABLE*>(buf.data());
++            for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
++                if (ntohs((u_short)tbl->table[i].dwLocalPort) == port) return true;
++            }
++        }
++        return false;
++    };
++    return scan(AF_INET) || scan(AF_INET6);
++}
++
++static bool IsPhoneViewActive() {
++    return IsLocalTcpPortListening(21118);
++}
++
++static void LaunchPhoneViewToggle(bool turnOn) {
++    std::wstring cmd = L"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"D:\\Tools\\RustDesk\\phone-view-toggle.ps1\" -Action ";
++    cmd += turnOn ? L"on" : L"off";
++    STARTUPINFOW si{};
++    si.cb = sizeof(si);
++    si.dwFlags = STARTF_USESHOWWINDOW;
++    si.wShowWindow = SW_HIDE;
++    PROCESS_INFORMATION pi{};
++    std::vector<wchar_t> mutableCmd(cmd.begin(), cmd.end());
++    mutableCmd.push_back(L'\0');
++    if (CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
++        CloseHandle(pi.hThread);
++        CloseHandle(pi.hProcess);
++        LogLineW(L"phone_view toggle launched: " + std::wstring(turnOn ? L"on" : L"off"));
++    } else {
++        LogLineW(L"phone_view toggle launch FAILED");
++    }
+ }
+ 
+ static bool QueryStatefulBuiltinActive(const std::wstring& key) {
+     if (key == L"keep_awake") return g_keepAwakeActive.load();
+     if (key == L"mute_mic") return !GetMicMutedState();
+     if (key == L"system_proxy") return GetSystemProxyEnabled();
++    if (key == L"phone_view") {
++        bool actual = IsPhoneViewActive();
++        int pend = g_phonePending.load();
++        if (pend != 0) {
++            bool want = pend > 0;
++            if (actual == want) { g_phonePending.store(0); return actual; }
++            if (GetTickCount64() - g_phonePendingTick.load() < 30000) return want;
++            g_phonePending.store(0);
++        }
++        return actual;
++    }
+     return false;
+ }
+ 
+@@ -639,6 +705,23 @@ static bool ToggleStatefulBuiltin(const std::wstring& key) {
+     if (key == L"keep_awake") return ToggleKeepAwake();
+     if (key == L"mute_mic") return !ToggleMicMute();
+     if (key == L"system_proxy") return ToggleSystemProxy();
++    if (key == L"phone_view") {
++        LogLineW(L"phone_view toggle requested");
++        bool cur = IsPhoneViewActive();
++        LogLineW(std::wstring(L"phone_view current active=") + (cur ? L"1" : L"0"));
++        bool want = !cur;
++        g_phonePending.store(want ? 1 : -1);
++        g_phonePendingTick.store(GetTickCount64());
++        LaunchPhoneViewToggle(want);
++        std::thread([want]() {
++            for (int i = 0; i < 80; ++i) {
++                Sleep(500);
++                if (IsPhoneViewActive() == want) break;
++            }
++            if (g_refreshStatefulUi) g_refreshStatefulUi();
++        }).detach();
++        return want;
++    }
+     return false;
+ }
+ 
+@@ -646,10 +729,12 @@ static std::wstring GetStatefulBuiltinGlyph(const std::wstring& key, bool isOn)
+     if (key == L"mute_mic") return isOn ? L"\uE720" : L"\uEC54";
+     if (key == L"keep_awake") return isOn ? L"\uEA80" : L"\uE708";
+     if (key == L"system_proxy") return isOn ? L"\uE774" : L"\uF384";
++    if (key == L"phone_view") return L"\uE7F4";
+     return L"\uE735";
+ }
+ 
+ static std::wstring GetStatefulBuiltinLabel(const std::wstring& key, bool isOn, HookLang lang) {
++    if (key == L"phone_view") return L"手机看电脑";
+     if (key == L"mute_mic") {
+         switch (lang) {
+             case HookLang::Es:   return isOn ? L"Micrófono permitido" : L"Micrófono bloqueado";
+@@ -1151,6 +1236,8 @@ static void ExecuteCustomAction(const CustomActionConfig& act) {
+                 ToggleMicMute();
+             } else if (target == L"system_proxy") {
+                 ToggleSystemProxy();
++            } else if (target == L"phone_view") {
++                ToggleStatefulBuiltin(L"phone_view");
+             } else if (target == L"sleep") {
+                 Sleep(150);
+                 SetSuspendState(FALSE, FALSE, FALSE);
+@@ -3406,6 +3493,11 @@ private:
+         m_overlayTileElements.clear();
+         m_overlayTileFocusTargets.clear();
+         m_l1StatefulRefreshers.clear();
++        g_refreshStatefulUi = [this]() {
++            if (auto d = m_dispatcher) {
++                d.RunAsync(wuc::CoreDispatcherPriority::Normal, [this]() { RefreshAllStatefulVisuals(); });
++            }
++        };
+ 
+         wuxc::ControlTemplate bareBtnTemplate{ nullptr };
+         try {

@@ -1,4 +1,5 @@
-﻿# 手机看电脑 - 一键连接（可反复运行，只补齐缺失项，不会打断正在进行的连接）
+﻿param([switch]$NoPause)
+# 手机看电脑 - 一键连接（可反复运行，只补齐缺失项，不会打断正在进行的连接）
 $ErrorActionPreference = 'SilentlyContinue'
 try { $Host.UI.RawUI.WindowTitle = '手机看电脑 - 一键连接' } catch {}
 
@@ -145,4 +146,4 @@ if ($allOk) {
     if (-not $fwOk) { Line ' · 防火墙规则不全：右键 fix-firewall-run-as-admin.cmd → 以管理员身份运行，完成后回来再按按钮。' 'Red' }
 }
 Write-Host ''
-Read-Host '按回车键关闭此窗口（不影响后台运行）' | Out-Null
+if (-not $NoPause) { Read-Host '按回车键关闭此窗口（不影响后台运行）' | Out-Null }

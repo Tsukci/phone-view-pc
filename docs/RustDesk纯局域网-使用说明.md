@@ -1,6 +1,6 @@
 # RustDesk 纯局域网 使用说明（iPhone 看/控电脑）
 
-创建：2026-12-29 · 更新：2026-12-30 01:55（新增 Windows 快捷设置面板里的「手机看电脑」按钮，WinControlBar）· 本文件含连接密码，请勿外传
+创建：2026-12-29 · 更新：2026-12-30 22:30（快捷设置「手机看电脑」改为真正的开关磁贴：开=蓝色/关=灰色，图标换成显示器简笔画）· 本文件含连接密码，请勿外传
 
 ## 连接信息
 
@@ -46,11 +46,20 @@
 - 窗口里的检查结果六项全「正常」= 手机连热点 Wi-Fi（名称 `<你的热点名称>`）后，App 里填 `192.168.137.1` + 密码即可连接；按回车关闭窗口不影响后台
 - 依赖已存在：热点配置、`RustDesk.*.toml` 配置、计划任务 `RustDesk-LAN-Watchdog`、防火墙规则（前两者在 2026-12-29/30 已配好）
 
-## 快捷设置里的按钮（2026-12-30 新增）
-- Win11 快捷设置面板（任务栏右下角 Wi-Fi/音量处点开，或按 Win+A）第一格是 **「手机看电脑」**，点它同样调用 `D:\Tools\RustDesk\start-phone-view.cmd`（即上面的一键按钮）
-- 实现：WinControlBar（`C:\Program Files\WinControlBar`，开源，XAML Diagnostics 接管 ShellHost 快捷设置，不篡改系统文件）+ 配置 `%LOCALAPPDATA%\WinControlBar\config.json`（customActions 里 `id=phone_view`，`tileOrder=["custom:phone_view"]` 置顶；改配置脚本 `D:\Tools\WinControlBar\apply-phone-tile.ps1`）
-- 已写入 HKCU Run `WinControlBar` → `"...\WinControlBar.exe" --background`，登录自启
-- 关闭/卸载：托盘退出；彻底卸载用 `C:\Program Files\WinControlBar\unins000.exe`（退出后快捷设置恢复原样）
+## 快捷设置里的开关（2026-12-30 改版）
+- 位置：Win11 快捷设置面板（任务栏右下角 Wi-Fi/音量处点开，或按 Win+A）第一格 **「手机看电脑」**，图标是显示器简笔画（Segoe Fluent `\uE7F4`），风格与旁边 WLAN/蓝牙一致
+- **它是一个真正的开关**：
+  - **蓝色** = 已开启：RustDesk 服务端正在监听 21118（手机上能连）
+  - **深灰** = 已关闭：服务端与看门狗都已停止（手机连不上）
+  - **点一下**：开着→关（停看门狗 + 结束所有 rustdesk.exe，**保留移动热点**，手机上网不受影响）；关着→开（等效一键脚本：热点 + 服务端 + 看门狗 + 防火墙自检，静默执行，约 30 秒就绪；开关会立刻变蓝，实际就绪以脚本完成为准）
+- 实现方式（改了开源工具 WinControlBar 的 Hook，属于本地补丁）：
+  - 官方版 WinControlBar 只给 `keep_awake / mute_mic / system_proxy` 三个内置动作做“开启变蓝”的状态，自定义磁贴只能是静态图标。这里基于官方 24H2 源码（v11.26300.2612.2809）给 Hook 加了第四个有状态动作 **`phone_view`**：状态 = 本机 TCP 21118 是否有监听；点击 → 调 `D:\Tools\RustDesk\phone-view-toggle.ps1 -Action on|off`
+  - 补丁后的应用副本在 **`D:\Tools\WinControlBar\app\`**（原 `C:\Program Files\WinControlBar` 保持官方原样未动；钩子 DLL 从程序目录加载，所以副本里换成了自己编译的 `WinControlBar.Hook.dll`）；HKCU Run 已指向 `"D:\Tools\WinControlBar\app\WinControlBar.exe" --background`
+  - 补丁源码与编译方法：`D:\Tools\WinControlBar\src\`（`hook_tap.cpp` 已改，`build_orig.bat` 直接调 cl 编译，不需要 VsDevCmd）；应用更新的官方版本时，只需把新版 `WinControlBar.exe` 等拷到 app 目录并保留自编译的 Hook DLL，或按补丁重新编译
+  - 配置：`%LOCALAPPDATA%\WinControlBar\config.json` 里 `id=phone_view`：`actionType=builtin`、`target=phone_view`、`glyph=\uE7F4`，`tileOrder=["custom:phone_view"]` 置顶；改配置脚本 `D:\Tools\WinControlBar\apply-phone-tile.ps1`（备份在 `D:\Tools\WinControlBar\backup\`）
+  - 开关日志：`D:\Tools\RustDesk\phone-view-toggle.log`；Hook 日志：`%LOCALAPPDATA%\WinControlBar\hook.log`（含 `phone_view toggle requested/launched`）
+- 关闭/卸载：托盘退出 WinControlBar 即恢复系统原装快捷设置；不需要时用官方卸载 `C:\Program Files\WinControlBar\unins000.exe`（副本目录 `D:\Tools\WinControlBar\app` 可整体删除，并把 HKCU Run 的 WinControlBar 项删掉或改回）
+- 注意：桌面 `手机看电脑.lnk` 仍是“只补齐不打断”的一键脚本（开了再按也无害）；只有快捷设置里的磁贴是开关（点它就切换开/关）
 
 ## 开关 / 维护
 

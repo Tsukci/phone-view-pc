@@ -16,7 +16,9 @@
 | `rustdesk/start-phone-view.ps1` + `.cmd` | 一键自检/拉起：移动热点 → RustDesk 服务端（`--server`）→ 看门狗 → 防火墙规则（缺则弹 UAC 修复）→ 打印结果与连接信息 |
 | `rustdesk/watchdog.ps1` | 计划任务 `RustDesk-LAN-Watchdog`（登录触发）循环守护：21118 未监听就重启服务端；热点被关就打开、`192.168.137.1` 丢失就重启热点 |
 | `rustdesk/fix-firewall.ps1` + `fix-firewall-run-as-admin.cmd` | 自提权修复防火墙：`rustdesk.exe` 入站规则覆盖全部配置文件 + 显式放行 TCP/UDP 21118 |
-| `wincontrolbar/apply-phone-tile.ps1` | 在 `%LOCALAPPDATA%\WinControlBar\config.json` 里写入自定义磁贴「手机看电脑」（id=`phone_view`，`tileOrder` 置顶），并设置 HKCU Run 自启 |
+| `rustdesk/phone-view-toggle.ps1` | 快捷设置开关磁贴的开关实现：`-Action on` 复用一键脚本（`-NoPause` 静默），`-Action off` 停看门狗 + 结束 rustdesk 进程（保留热点） |
+| `wincontrolbar/apply-phone-tile.ps1` | 在 `%LOCALAPPDATA%\WinControlBar\config.json` 里写入开关磁贴「手机看电脑」（id=`phone_view`，`builtin` 有状态动作、显示器图标 `\uE7F4`、`tileOrder` 置顶），并设置 HKCU Run 自启 |
+| `wincontrolbar/phone-view-stateful.patch` + `BUILD-patch.md` | **本地补丁**：给开源 WinControlBar 的 Hook 增加有状态动作 `phone_view`，让磁贴像 WLAN 一样开=蓝/关=灰（官方版自定义磁贴不能变色） |
 | `docs/RustDesk纯局域网-使用说明.md` | 完整使用说明 + 排错记录（含踩过的坑） |
 
 ## 部署步骤（新机器 / 重装）
@@ -38,11 +40,12 @@
    ```
 5. 双击 `rustdesk/fix-firewall-run-as-admin.cmd` → UAC 点是（修复防火墙规则）
 6. 双击 `rustdesk/start-phone-view.cmd`（或运行 `make-shortcut.ps1` 在桌面建「手机看电脑」快捷方式）
-7. （可选，Win11 快捷设置面板按钮）：
+7. （可选，Win11 快捷设置面板开关，2026-12-30 改版）：
    - 运行 `wincontrolbar/安装-WinControlBar.cmd` 安装 [WinControlBar](https://github.com/frostpeak-studio/WinControlBar)（开源，XAML Diagnostics 接管快捷设置）
-   - 管理员运行一次 `WinControlBar.exe --background`，让它生成 `%LOCALAPPDATA%\WinControlBar\config.json`
-   - 运行 `wincontrolbar/apply-phone-tile.ps1`（需给脚本加 UTF-8 BOM），重启 WinControlBar
-   - 按 `Win+A` 打开快捷设置，第一格即「手机看电脑」（参考 `config.example.json`）
+   - 运行一次 `WinControlBar.exe --background`，让它生成 `%LOCALAPPDATA%\WinControlBar\config.json`
+   - **打补丁**：按 `wincontrolbar/BUILD-patch.md` 应用 `phone-view-stateful.patch`、编译 `WinControlBar.Hook.dll`，复制一份应用到 `D:\Tools\WinControlBar\app` 并覆盖 DLL（Program Files 原样保留）
+   - 运行 `wincontrolbar/apply-phone-tile.ps1`（需 UTF-8 BOM）写入配置，重启 WinControlBar
+   - 按 `Win+A` 打开快捷设置，第一格「手机看电脑」：**开=蓝色 / 关=深灰**，点一下切换（参考 `config.example.json`）
 
 ## iPhone 端连接步骤
 
@@ -59,9 +62,11 @@
 - **iOS 本地网络权限被关** → App 点连接秒报错，服务端日志毫无记录；Safari 访问 `http://192.168.137.1:21118` 却被记录，可用于判断网络层是否通。
 - **热点半夜被系统关闭** → 看门狗里加 WinRT `NetworkOperatorTetheringManager` 保活 + 缺失 192.168.137.1 时重启热点。
 - **WinControlBar 自定义磁贴排序**：`tileOrder` 中 `custom:<id>` 前缀可把自定义磁贴插到原生磁贴之前。
+- **WinControlBar 自定义磁贴不能变色**：官方只给 3 个内置动作做“开启变蓝”。本地补丁加了 `phone_view` 有状态动作（状态 = 21118 是否监听），并用“待定状态覆盖 + 后台轮询 + CoreDispatcher 回 UI 线程刷新”解决脚本异步导致的颜色回弹/不刷新。
+- **ShellHost 会缓存已加载的 Hook DLL**：替换 DLL 前必须结束 `ShellHost.exe`（会自动重启），否则文件被占用且可能同时加载新旧两份 Hook。
 
 ## 备注
 
-- 脚本路径默认 `D:\Tools\RustDesk`、`C:\Program Files\WinControlBar`；换路径需对应修改。
+- 脚本路径默认 `D:\Tools\RustDesk`、`D:\Tools\WinControlBar\app`（打过补丁的 WinControlBar 副本）；官方原版在 `C:\Program Files\WinControlBar`；换路径需对应修改。
 - 安装包/大文件（RustDesk exe、WinControlBar Setup）未入库，按上面链接自行下载。
 - 仓库内 `wincontrolbar/config.example.json` 是本机实际配置快照，含密码以外的全部设置。
