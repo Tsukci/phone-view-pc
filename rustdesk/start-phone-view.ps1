@@ -6,7 +6,7 @@ try { $Host.UI.RawUI.WindowTitle = '手机看电脑 - 一键连接' } catch {}
 $exe      = 'D:\Tools\RustDesk\rustdesk-1.5.4-x86_64.exe'
 $port     = 21118
 $phoneIp  = '192.168.137.1'
-$password = '<YOUR_RUSTDESK_PASSWORD>'
+$password = '<在此填写你的 RustDesk 固定密码>'  # 仅用于窗口提示，请换成自己的密码
 $watchdog = 'D:\Tools\RustDesk\watchdog.ps1'
 $fixCmd   = 'D:\Tools\RustDesk\fix-firewall-run-as-admin.cmd'
 

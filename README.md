@@ -1,8 +1,8 @@
 # phone-view-pc
 
-在 iPhone 上用 RustDesk **纯局域网** 查看 / 控制这台 Windows 电脑的一整套配置与脚本（私有仓库，仅作本机备份与复用）。
+在 iPhone 上用 RustDesk **纯局域网** 查看 / 控制这台 Windows 电脑的一整套配置与脚本（开源分享，可复用到你自己的电脑）。
 
-> ⚠️ 本仓库 **Private**。脚本与文档里含局域网连接密码，请勿公开或改为 Public。
+> 公开仓库：连接密码、热点名称、本机用户名等个人信息已从最新代码与文档中移除，使用前请填入你自己的 RustDesk 固定密码 / 热点名。
 
 ## 为什么不是直接连 Wi-Fi
 
@@ -32,7 +32,7 @@
    whitelist = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.1'
    approve-mode = 'password'
    ```
-   并在电脑上设置固定密码（写入 `RustDesk.toml` 的加密 `password` 字段），密码见 `docs/` 内文档。
+   并在电脑上设置固定密码（写入 `RustDesk.toml` 的加密 `password` 字段）；`rustdesk/start-phone-view.ps1` 顶部的 `$password` 可填成你自己的固定密码，仅用于窗口提示。
 3. 把 `rustdesk/*` 放到 `D:\Tools\RustDesk\`
 4. 管理员 PowerShell 注册登录计划任务（登录触发）：
    ```powershell
@@ -51,7 +51,7 @@
 
 1. App Store 装 RustDesk（iOS 端只能当控制端）
 2. 手机连电脑的移动热点（名称见一键脚本输出）
-3. 地址填 `192.168.137.1` → 密码见文档 → 连接
+3. 地址填 `192.168.137.1` → 输入你的 RustDesk 固定密码 → 连接
 4. 连不上时老三样：① 手机重连热点 ② App 从后台彻底划掉重开 ③ iOS「设置 → 隐私与安全性 → 本地网络」里 RustDesk 开关打开
 
 ## 踩过的坑（详见 docs）
@@ -69,4 +69,4 @@
 
 - 脚本路径默认 `D:\Tools\RustDesk`、`D:\Tools\WinControlBar\app`（打过补丁的 WinControlBar 副本）；官方原版在 `C:\Program Files\WinControlBar`；换路径需对应修改。
 - 安装包/大文件（RustDesk exe、WinControlBar Setup）未入库，按上面链接自行下载。
-- 仓库内 `wincontrolbar/config.example.json` 是本机实际配置快照，含密码以外的全部设置。
+- 仓库内 `wincontrolbar/config.example.json` 仅供格式参考（本机磁贴配置快照，不含任何密码）。
