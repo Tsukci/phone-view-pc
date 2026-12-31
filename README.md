@@ -47,7 +47,7 @@
    - **打补丁**：按 `wincontrolbar/BUILD-patch.md` 应用 `phone-view-stateful.patch`、编译 `WinControlBar.Hook.dll`，复制一份应用到 `D:\Tools\WinControlBar\app` 并覆盖 DLL（Program Files 原样保留）
    - 运行 `wincontrolbar/apply-phone-tile.ps1`（需 UTF-8 BOM）写入配置，重启 WinControlBar
    - （推荐）挂自动恢复守护，防止 `WinControlBar` 退出后磁贴“消失”：把 `wincontrolbar/keepalive.ps1` 放到 `D:\Tools\WinControlBar\`，管理员终端执行一次 `schtasks /Create /TN "WinControlBar-KeepAlive" /SC MINUTE /MO 2 /RL LIMITED /F /TR "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File D:\Tools\WinControlBar\keepalive.ps1"`
-   - 按 `Win+A` 打开快捷设置，第一格「手机看电脑」：**开=蓝色 / 关=深灰**，点一下就地切换（面板保持打开，`closeBeforeExecute=false`；开约 15~25 秒后台就绪，切换进行中的重复点击会被忽略；参考 `config.example.json`）
+   - 按 `Win+A` 打开快捷设置，第一格「手机看电脑」：**开=蓝色 / 关=深灰**，点一下就地切换（面板保持打开，`closeBeforeExecute=false`；开约 10~13 秒后台就绪（已优化端口与防火墙查询），切换进行中的重复点击会被忽略；参考 `config.example.json`）
 
 ## iPhone 端连接步骤
 

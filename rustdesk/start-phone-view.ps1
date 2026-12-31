@@ -39,13 +39,18 @@ try {
             $op = $mgr.StartTetheringAsync()
             $n = 0
             while ("$($op.Status)" -eq 'Started' -and $n -lt 40) { Start-Sleep -Milliseconds 300; $n++ }
-            $state = "$($mgr.TetheringOperationalState)"
         }
         for ($i = 0; $i -lt 24; $i++) {
-            if (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -eq '192.168.137.1' }) { $hsIp = $true; break }
-            Start-Sleep -Milliseconds 500
+            if (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '192.168.137.1' }) { $hsIp = $true; break }
+            Start-Sleep -Milliseconds 400
         }
-        $hotspotOn = ($state -eq 'On')
+        # 状态字符串在启动过程中可能是过渡态（InTransition/BetweenStates）：等它落定再读一次，避免误报“热点没开成”
+        for ($i = 0; $i -lt 15; $i++) {
+            $state = "$($mgr.TetheringOperationalState)"
+            if ($state -eq 'On') { break }
+            Start-Sleep -Milliseconds 400
+        }
+        $hotspotOn = ($state -eq 'On') -or ($hsIp -and $state -ne 'Off')
         $clients = [int]$mgr.ClientCount
         # 读取热点名称
         try {
@@ -57,20 +62,27 @@ try {
 
 # ============ 2. RustDesk 服务端 ============
 Line '[2/5] 检查并确保 RustDesk 服务端运行（监听 21118）...' 'Yellow'
-$srvPid = 0
-$c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($c) { $srvPid = [int]$c.OwningProcess }
-if ($srvPid -eq 0) {
+# 端口检测用 IPGlobalProperties.GetActiveTcpListeners()（约 0.06s/次，比 Get-NetTCPConnection 快几十倍）
+function Test-PortListen {
+    try { return (@([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq $port }).Count -gt 0) } catch { return $false }
+}
+function Get-ServerPid {
+    $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) { return [int]$c.OwningProcess }
+    return 0
+}
+$srvOk = (Test-PortListen)
+if (-not $srvOk) {
     Line '      > 服务端未运行，正在启动...' 'Gray'
     $env:RUST_LOG = 'info'
     Start-Process -FilePath $exe -ArgumentList '--server' -WindowStyle Hidden
-    for ($i = 0; $i -lt 40; $i++) {
-        Start-Sleep -Milliseconds 500
-        $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($c) { $srvPid = [int]$c.OwningProcess; break }
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 300
+        if (Test-PortListen) { break }
     }
+    $srvOk = (Test-PortListen)
 }
-$srvOk = ($srvPid -ne 0)
+$srvPid = $(if ($srvOk) { Get-ServerPid } else { 0 })
 $pipeOk = $false
 try { $pipeOk = ([System.IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\RustDesk\query') } catch {}
 
@@ -93,9 +105,11 @@ $wdOk = ($null -ne $wd)
 # ============ 4. 防火墙规则 ============
 Line '[4/5] 检查防火墙放行规则（21118 端口 / rustdesk 程序）...' 'Yellow'
 function Test-Fw {
-    $a = @(Get-NetFirewallRule -DisplayName 'rustdesk.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' -and "$($_.Profile)" -eq 'Any' })
-    $t = @(Get-NetFirewallRule -DisplayName 'RustDesk-LAN-21118-TCP' -ErrorAction SilentlyContinue | Where-Object { $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' -and "$($_.Profile)" -eq 'Any' })
-    $u = @(Get-NetFirewallRule -DisplayName 'RustDesk-LAN-21118-UDP' -ErrorAction SilentlyContinue | Where-Object { $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' -and "$($_.Profile)" -eq 'Any' })
+    # 一次查询替代三次（每次 Get-NetFirewallRule 约 3 秒），再在内存里分类
+    $all = @(Get-NetFirewallRule -DisplayName 'RustDesk*' -ErrorAction SilentlyContinue)
+    $a = @($all | Where-Object { $_.DisplayName -eq 'rustdesk.exe' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' -and "$($_.Profile)" -eq 'Any' })
+    $t = @($all | Where-Object { $_.DisplayName -eq 'RustDesk-LAN-21118-TCP' -and $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' -and "$($_.Profile)" -eq 'Any' })
+    $u = @($all | Where-Object { $_.DisplayName -eq 'RustDesk-LAN-21118-UDP' -and $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' -and "$($_.Profile)" -eq 'Any' })
     return ($a.Count -ge 2 -and $t.Count -ge 1 -and $u.Count -ge 1)
 }
 $fwOk = Test-Fw
@@ -117,10 +131,10 @@ function Status($label, $ok, $detail, $warnOnly = $false) {
     if ($detail) { $s += "：$detail" }
     Line $s $color
 }
-Status 'Windows 移动热点' $hotspotOn ('已开启' + $(if ($ssid) { '，名称：' + $ssid } else { '' }))
+Status 'Windows 移动热点' $hotspotOn $(if ($hotspotOn) { '已开启' + $(if ($ssid) { '，名称：' + $ssid } else { '' }) } else { "未确认开启（当前状态 $state）" })
 Status '热点网关地址' $hsIp $(if ($hsIp) { $phoneIp } else { '未获取到 192.168.137.1' })
 Status '手机是否已连热点' ($clients -gt 0) $(if ($clients -ge 0) { if ($clients -gt 0) { "$clients 台设备在线" } else { '暂无设备（iPhone 需连接电脑热点）' } } else { '未知' }) $true
-Status 'RustDesk 服务端' $srvOk $(if ($srvOk) { "运行中 (PID $srvPid)，监听 $port 端口" } else { '未能在 30 秒内启动' })
+Status 'RustDesk 服务端' $srvOk $(if ($srvOk) { "运行中 (PID $srvPid)，监听 $port 端口" } else { '未能在 20 秒内启动' })
 Status '后台守护' $wdOk $(if ($wdOk) { '运行中，掉线会自动拉起' } else { '未运行（不影响本次连接，仅失去自动恢复）' }) $true
 Status '防火墙放行规则' $fwOk $(if ($fwOk) { '21118 端口对全部网络类型放行' } else { '未就绪，请右键管理员运行 fix-firewall-run-as-admin.cmd' })
 

@@ -2,10 +2,8 @@ $ErrorActionPreference = 'SilentlyContinue'
 $exe = 'D:\Tools\RustDesk\rustdesk-1.5.4-x86_64.exe'
 $env:RUST_LOG = 'info'
 
-function Get-ListenerPid {
-    $c = Get-NetTCPConnection -LocalPort 21118 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c) { return [int]$c.OwningProcess }
-    return 0
+function Test-Listener {
+    try { return (@([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq 21118 }).Count -gt 0) } catch { return $false }
 }
 
 function Test-QueryPipe {
@@ -30,6 +28,8 @@ function Ensure-Hotspot {
         $mgr = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($prof)
         $state = "$($mgr.TetheringOperationalState)"
         if ($state -ne 'On') {
+            # 只在明确 Off 时才去拉热点；InTransition/BetweenStates 等过渡态一律不干预，避免打断正在切换的热点
+            if ($state -ne 'Off') { return }
             $op = $mgr.StartTetheringAsync()
             Wait-Op $op 10000
             return
@@ -52,15 +52,15 @@ function Ensure-Hotspot {
 
 while ($true) {
     try {
-        $srvPid = Get-ListenerPid
-        if ($srvPid -eq 0) {
+        $listening = Test-Listener
+        if (-not $listening) {
             # Server missing: clean restart. CM is started on demand by the server when a peer connects.
             Get-Process -Name 'rustdesk' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
             Start-Sleep -Seconds 2
             Start-Process -FilePath $exe -ArgumentList '--server' -WindowStyle Hidden
             for ($i = 0; $i -lt 15; $i++) {
                 Start-Sleep -Milliseconds 800
-                if ((Get-ListenerPid) -ne 0 -and (Test-QueryPipe)) { break }
+                if ((Test-Listener) -and (Test-QueryPipe)) { break }
             }
         }
     } catch {}
