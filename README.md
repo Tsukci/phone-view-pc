@@ -19,6 +19,7 @@
 | `rustdesk/phone-view-toggle.ps1` | 快捷设置开关磁贴的开关实现：`-Action on` 复用一键脚本（`-NoPause` 静默），`-Action off` 停看门狗 + 结束 rustdesk 进程（保留热点）；命名互斥量串行化防并发 |
 | `wincontrolbar/apply-phone-tile.ps1` | 在 `%LOCALAPPDATA%\WinControlBar\config.json` 里写入开关磁贴「手机看电脑」（id=`phone_view`，`builtin` 有状态动作、显示器图标 `\uE7F4`、`tileOrder` 置顶），并设置 HKCU Run 自启 |
 | `wincontrolbar/phone-view-stateful.patch` + `BUILD-patch.md` | **本地补丁**：给开源 WinControlBar 的 Hook 增加有状态动作 `phone_view`，让磁贴像 WLAN 一样开=蓝/关=灰（官方版自定义磁贴不能变色） |
+| `wincontrolbar/keepalive.ps1` | 磁贴自动恢复守护：每 2 分钟检查 `WinControlBar` 是否还在运行，退出就自动以 `--background` 拉起（防止进程退出后快捷设置恢复成原版、磁贴“消失”）；注册计划任务 `WinControlBar-KeepAlive` |
 | `docs/RustDesk纯局域网-使用说明.md` | 完整使用说明 + 排错记录（含踩过的坑） |
 
 ## 部署步骤（新机器 / 重装）
@@ -45,6 +46,7 @@
    - 运行一次 `WinControlBar.exe --background`，让它生成 `%LOCALAPPDATA%\WinControlBar\config.json`
    - **打补丁**：按 `wincontrolbar/BUILD-patch.md` 应用 `phone-view-stateful.patch`、编译 `WinControlBar.Hook.dll`，复制一份应用到 `D:\Tools\WinControlBar\app` 并覆盖 DLL（Program Files 原样保留）
    - 运行 `wincontrolbar/apply-phone-tile.ps1`（需 UTF-8 BOM）写入配置，重启 WinControlBar
+   - （推荐）挂自动恢复守护，防止 `WinControlBar` 退出后磁贴“消失”：把 `wincontrolbar/keepalive.ps1` 放到 `D:\Tools\WinControlBar\`，管理员终端执行一次 `schtasks /Create /TN "WinControlBar-KeepAlive" /SC MINUTE /MO 2 /RL LIMITED /F /TR "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File D:\Tools\WinControlBar\keepalive.ps1"`
    - 按 `Win+A` 打开快捷设置，第一格「手机看电脑」：**开=蓝色 / 关=深灰**，点一下就地切换（面板保持打开，`closeBeforeExecute=false`；开约 15~25 秒后台就绪，切换进行中的重复点击会被忽略；参考 `config.example.json`）
 
 ## iPhone 端连接步骤
@@ -65,6 +67,7 @@
 - **WinControlBar 自定义磁贴不能变色**：官方只给 3 个内置动作做“开启变蓝”。本地补丁加了 `phone_view` 有状态动作（状态 = 21118 是否监听），并用“待定状态覆盖 + 后台轮询 + CoreDispatcher 回 UI 线程刷新”解决脚本异步导致的颜色回弹/不刷新。
 - **磁贴“点了没反应”的两个坑**：① `closeBeforeExecute=true` 会让面板点完立刻收起、看不到颜色变化，改成 `false` 让面板保持打开、颜色就地切换；② 切换脚本异步执行，端口状态 2~5 秒后才变，期间若按“实际端口状态”判断方向，快速连点会被反着执行（想开却又执行了一次关）→ 补丁改为进行中忽略重复点击，并让 `phone-view-toggle.ps1` 用命名互斥量串行化。
 - **ShellHost 会缓存已加载的 Hook DLL**：替换 DLL 前必须结束 `ShellHost.exe`（会自动重启），否则文件被占用且可能同时加载新旧两份 Hook。
+- **磁贴“突然没了”**：自定义磁贴是由 `WinControlBar.exe` 注入到 `ShellHost` 的；`WinControlBar.exe` 退出（或睡眠/唤醒后被关掉）后，`ShellHost` 一旦重启，注入就失效，快捷设置回到系统原版，按钮自然不见。HKCU Run 自启只在登录时启动一次，管不了中途退出。用 `keepalive.ps1` + 计划任务 `WinControlBar-KeepAlive`（每 2 分钟检查）自动拉回即可。
 
 ## 备注
 
