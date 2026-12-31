@@ -75,7 +75,11 @@ $srvOk = (Test-PortListen)
 if (-not $srvOk) {
     Line '      > 服务端未运行，正在启动...' 'Gray'
     $env:RUST_LOG = 'info'
-    Start-Process -FilePath $exe -ArgumentList '--server' -WindowStyle Hidden
+    # 关键：从沙盒/受限环境直接 Start-Process 会让 \\.\pipe\RustDesk\query 带上多余权限（日志报 Rejected untrusted Windows IPC server），
+    # 导致连上几秒就断。改为通过计划任务 RustDesk-LAN-Watchdog（非沙盒环境运行）来拉起；看门狗本身会先停再拉起 server。
+    $startedByTask = $false
+    try { Start-ScheduledTask -TaskName 'RustDesk-LAN-Watchdog' -ErrorAction Stop; $startedByTask = $true } catch {}
+    if (-not $startedByTask) { Start-Process -FilePath $exe -ArgumentList '--server' -WindowStyle Hidden }
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Milliseconds 300
         if (Test-PortListen) { break }
