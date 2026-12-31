@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'SilentlyContinue'
+﻿$ErrorActionPreference = 'SilentlyContinue'
 $exe = 'D:\Tools\RustDesk\rustdesk-1.5.4-x86_64.exe'
 $env:RUST_LOG = 'info'
 
@@ -34,6 +34,16 @@ function Ensure-Hotspot {
             Wait-Op $op 10000
             return
         }
+        # 频段固定 2.4GHz：校园网常在 5GHz DFS 信道(52-64/100-140)，Auto 会跟随过去导致 iPhone“无法加入”
+        try {
+            $cfg = $mgr.GetCurrentAccessPointConfiguration()
+            $bandType = $cfg.Band.GetType()
+            $wantBand = [Enum]::Parse($bandType, 'TwoPointFourGigahertz')
+            if ($cfg.Band -ne $wantBand) {
+                $cfg.Band = $wantBand
+                $null = $mgr.ConfigureAccessPointAsync($cfg)
+            }
+        } catch {}
         $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '192.168.137.1' }
         if (-not $ip) {
             $script:ipMissingCount++
