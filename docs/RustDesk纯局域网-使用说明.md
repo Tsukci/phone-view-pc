@@ -63,6 +63,8 @@
 - 关闭/卸载：托盘退出 WinControlBar 即恢复系统原装快捷设置；不需要时用官方卸载 `C:\Program Files\WinControlBar\unins000.exe`（副本目录 `D:\Tools\WinControlBar\app` 可整体删除，并把 HKCU Run 的 WinControlBar 项删掉或改回）
 - 注意：桌面 `手机看电脑.lnk` 仍是“只补齐不打断”的一键脚本（开了再按也无害）；只有快捷设置里的磁贴是开关（点它就切换开/关）
 
+- **PowerShell 黑框一直弹（2026-12-31 修复）**：守护与看门狗计划任务原来直接以 `powershell.exe` 运行，计划任务每 2 分钟触发一次就会闪一次控制台黑框（`-WindowStyle Hidden` 只负责事后隐藏），用户关掉黑框还会把看门狗杀掉（退出码 `0xC000013A`）。现已把两个任务的执行程序改为 **`D:\miniconda\pythonw.exe`**（GUI 子系统，永不分配控制台窗口）：`WinControlBar-KeepAlive` → `keepalive.py`（无窗口检查并拉起 WinControlBar）；`RustDesk-LAN-Watchdog` → `watchdog_runner.py`（无窗口拉起 `watchdog.ps1`，Job Object 绑定生命周期保证停任务即停看门狗 + 互斥量防重复实例）。已用窗口监视器实测连续触发全程 0 弹窗
+
 ## 开关 / 维护
 
 - 临时关闭：任务管理器结束所有 `rustdesk.exe` 进程即可（看门狗会在 ~20 秒内自动重新拉起 server；要彻底停用先禁用计划任务）

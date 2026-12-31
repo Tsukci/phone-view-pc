@@ -99,7 +99,11 @@ $wd = Get-Watchdog
 if (-not $wd) {
     Line '      > 守护未运行，正在启动...' 'Gray'
     try { Start-ScheduledTask -TaskName 'RustDesk-LAN-Watchdog' -ErrorAction Stop } catch {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $watchdog -WindowStyle Hidden
+        # 兜底也不直接拉起 powershell（会闪黑框）：优先用 pythonw + watchdog_runner.py（无窗口）；都没有才退回隐藏窗口
+        $runner = 'D:\Tools\RustDesk\watchdog_runner.py'
+        $pyw = 'D:\miniconda\pythonw.exe'
+        if ((Test-Path $runner) -and (Test-Path $pyw)) { Start-Process -FilePath $pyw -ArgumentList "`"$runner`"" -WindowStyle Hidden }
+        else { Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $watchdog -WindowStyle Hidden }
     }
     Start-Sleep -Milliseconds 1200
     $wd = Get-Watchdog
